@@ -44,6 +44,8 @@ const inputVariants = cva('', {
       leadingIcon: 'pl-8',
       // Aligns input text to the 48px sidebar label rail (12px gutter + 1px border + 35px padding).
       sidebarSearchIcon: 'pl-[35px]',
+      // Aligns input text to a 28px row avatar + 10px gap rail (1px border + 37px padding).
+      avatarRowSearchIcon: 'pl-[37px]',
       wideLeadingIcon: 'pl-11.25'
     },
     // Reserves room for an icon button absolutely positioned inside the field's right edge.

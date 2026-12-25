@@ -82,7 +82,9 @@ export function BotFolderDialog({
     new: t('bots.folders.new', 'New folder'),
     rename: t('bots.folders.rename', 'Rename folder'),
     icon: t('bots.folders.icon', 'Change icon'),
-    add: t('bots.folders.add', 'Add bots or group chats'),
+    add: name
+      ? t('bots.folders.addTo', 'Add bots or group chats to {{name}}', { name })
+      : t('bots.folders.add', 'Add bots or group chats'),
     delete: t('bots.folders.delete', 'Delete folder')
   }[action.kind]
   const submit = async () => {
@@ -134,16 +136,18 @@ export function BotFolderDialog({
             void submit()
           }}
         >
-          <BotFolderIdentityRow
-            kind={action.kind}
-            name={name}
-            onNameChange={setName}
-            invalid={invalid}
-            appearance={appearance}
-            onAppearanceChange={setAppearance}
-            loading={loading}
-            onLoading={setLoading}
-          />
+          {!adding && (
+            <BotFolderIdentityRow
+              kind={action.kind}
+              name={name}
+              onNameChange={setName}
+              invalid={invalid}
+              appearance={appearance}
+              onAppearanceChange={setAppearance}
+              loading={loading}
+              onLoading={setLoading}
+            />
+          )}
           {invalid && (
             <p role="alert" className="text-xs text-destructive">
               {t('bots.folders.conflict', 'This name is already in use.')}
@@ -170,6 +174,8 @@ export function BotFolderDialog({
             <BotFolderMembers
               eligible={eligible}
               selected={selected}
+              destination={name}
+              listLabel={title}
               toggle={(id) =>
                 setKeys((prev) =>
                   prev.includes(id) ? prev.filter((k) => k !== id) : [...prev, id]
