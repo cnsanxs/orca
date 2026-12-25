@@ -229,7 +229,8 @@ export function BotRowLineView({
   unread,
   now,
   down = null,
-  leading = null
+  leading = null,
+  badgeCount = 0
 }: {
   line: BotRowLine | null
   /** Shown when there is no line: the bot's purpose, so the row has no blank line. */
@@ -241,13 +242,21 @@ export function BotRowLineView({
   down?: BotHostDown
   /** Before the text: a paired server's host pill, as a remote workspace's second line has. */
   leading?: React.ReactNode
+  /** How many the row's badge says need the owner. */
+  badgeCount?: number
 }): React.JSX.Element {
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
       {leading}
       {/* No title: the row's hover card shows the whole line. */}
       <span className={cn('min-w-0 flex-1 truncate', unread && 'text-foreground')}>
-        <BotRowLineText line={line} fallback={fallback} now={now} down={down} quietPlace />
+        <BotRowLineText
+          line={line?.kind === 'needYouElsewhere' && line.count <= badgeCount ? null : line}
+          fallback={fallback}
+          now={now}
+          down={down}
+          quietPlace
+        />
       </span>
     </div>
   )

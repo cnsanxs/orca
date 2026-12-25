@@ -80,9 +80,7 @@ export function botGroupFeedStatus(
 }
 
 /** Collect `AgentPaneActivityFlags` for `entries` (skipping empty session boundaries). */
-export function feedAgentPaneActivityFlags(
-  entries: readonly AgentStatusEntry[]
-): AgentPaneActivityFlags {
+function feedAgentPaneActivityFlags(entries: readonly AgentStatusEntry[]): AgentPaneActivityFlags {
   const flags = createAgentPaneActivityFlags()
   for (const entry of entries) {
     if (!entry.sessionBoundary) {
@@ -92,7 +90,7 @@ export function feedAgentPaneActivityFlags(
   return flags
 }
 
-export function sameAgentPaneActivityFlags(
+function sameAgentPaneActivityFlags(
   left: AgentPaneActivityFlags | undefined,
   right: AgentPaneActivityFlags
 ): boolean {
@@ -106,6 +104,26 @@ export function sameAgentPaneActivityFlags(
     left.hasUnconfirmed === right.hasUnconfirmed &&
     left.hasLiveDone === right.hasLiveDone
   )
+}
+
+export const agentStatusWaits = ({ state }: Pick<AgentStatusEntry, 'state'>): boolean =>
+  state === 'blocked' || state === 'waiting'
+
+/** A home's flags with its panes that wait on someone, whoever they belong to. */
+export type HomeFeedActivity = AgentPaneActivityFlags & { waiting: readonly string[] }
+
+export function homeFeedActivity(entries: readonly AgentStatusEntry[]): HomeFeedActivity {
+  return {
+    ...feedAgentPaneActivityFlags(entries),
+    waiting: entries.filter(agentStatusWaits).map((entry) => entry.paneKey)
+  }
+}
+
+export function sameHomeFeedActivity(
+  a: HomeFeedActivity | undefined,
+  b: HomeFeedActivity
+): boolean {
+  return sameAgentPaneActivityFlags(a, b) && a?.waiting.join('\n') === b.waiting.join('\n')
 }
 
 /** Rank a popped-out bot home's status from local rows plus live session-status feed rows. */

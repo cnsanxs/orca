@@ -1,5 +1,5 @@
 import { botSidebarEntryKey } from './bot-sidebar-entry-keys'
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useBotHostOffline } from '@/lib/bot-host-views'
 import { botRefKey, callBotRpc } from '@/lib/bot-hosts'
 import { Trash2, Users } from 'lucide-react'
@@ -17,6 +17,8 @@ import type { FolderWorkspace } from '../../../../shared/folder-workspaces/folde
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
 import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
 import { BotAvatar } from './avatars/BotAvatar'
+import { useFolderAttention, type BotAskCounts } from './bot-folder-attention'
+import { BotNeedsYouBadge } from './BotNeedsYouBadge'
 import { botRowLineAge, BotHoverLatestLine, BotRowLineView } from './BotRowActivityLine'
 import { selectBotGroupRowLine, type BotRowLine } from './bot-row-activity-line'
 import { botGroupStatus } from '../../../../shared/bots/bot-group-status'
@@ -37,6 +39,9 @@ const createBotGroupStatusSelector = () =>
   createAgentStatusEpochSelector((state: AppState, group: Pick<BotGroup, 'members' | 'threads'>) =>
     botGroupStatus(group, state.agentStatusByPaneKey, Date.now())
   )
+
+// Only bots have counts of their own; a group's rooms are read live.
+const NO_ASKS: BotAskCounts = new Map()
 
 /** A group in the Bots section: its members' faces, then the room's newest post. */
 export function BotGroupRow({
@@ -83,6 +88,11 @@ export function BotGroupRow({
   )
   const movedStatus = useMovedGroupStatus(group, Boolean(windowMarkerKey))
   const status = windowMarkerKey ? movedStatus : storeStatus
+  const entry = useMemo(
+    () => [{ id: botSidebarEntryKey(group), kind: 'group' as const, group, home }],
+    [group, home]
+  )
+  const { count: asks } = useFolderAttention(entry, NO_ASKS)
   const line: BotRowLine = {
     kind: 'activity',
     place: null,
@@ -132,6 +142,7 @@ export function BotGroupRow({
         }
       }}
       age={windowMarkerKey ? null : botRowLineAge(line, now, intlLocale)}
+      needsYou={asks ? <BotNeedsYouBadge count={asks} /> : null}
       line={
         windowMarkerKey ? null : <BotRowLineView line={line} unread={home.isUnread} now={now} />
       }

@@ -66,6 +66,8 @@ export type BotSidebarRowProps = {
   onBeginRenameConsumed?: () => void
   /** How long ago its newest line happened. */
   age: React.ReactNode
+  /** What waits on the owner, at the row's end. */
+  needsYou?: React.ReactNode
   /** The second line, under the name. */
   line: React.ReactNode
   /** At the end of the second line, such as new suggestions. */
@@ -143,6 +145,7 @@ export function BotSidebarRow({
   beginRename = false,
   onBeginRenameConsumed,
   age,
+  needsYou = null,
   line,
   lineEnd = null,
   mark,
@@ -281,6 +284,7 @@ export function BotSidebarRow({
                         ) : (
                           age
                         ),
+                        badge: needsYou,
                         mark: mark === undefined ? ownMark : mark,
                         fold
                       })}

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useMemo } from 'react'
 import { Server } from 'lucide-react'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import { openBotWorkspace, updateBot } from '@/lib/bot-catalog'
@@ -28,6 +28,9 @@ import {
   type BotWorkspaceLiveCounts
 } from '../../../../shared/bots/bot-sidebar-workspaces'
 import { BotAvatar } from './avatars/BotAvatar'
+import { botRefKey } from '@/lib/bot-hosts'
+import { useFolderAttention } from './bot-folder-attention'
+import { BotNeedsYouBadge } from './BotNeedsYouBadge'
 import { BotActivityAge, BotRowLineView } from './BotRowActivityLine'
 import { BotRowMenuFooter, BotRowMenuItems } from './BotRowContextMenu'
 import { BotRowWindowMenuItems } from './BotRowWindowMenuItems'
@@ -69,14 +72,20 @@ type BotRowProps = {
   beginRename?: boolean
   onBeginRenameConsumed?: () => void
   selection?: BotSidebarRowSelection
+  /** Its live asks as the list counts them; left out, whether its own status asks. */
+  asks?: number
 }
 
 const NO_LIVE_WORKSPACES: BotWorkspaceLiveCounts = { permission: 0, working: 0 }
 
 /** One mark: a folded workspace's ask outranks the bot's own work, which outranks the rest. The
  *  picture already shows the bot's own ask. */
-function botRowEndMark(folded: BotWorkspaceLiveCounts, status: WorktreeStatus | null) {
-  const live = botFoldLiveStatus(folded)
+function botRowEndMark(
+  folded: BotWorkspaceLiveCounts,
+  status: WorktreeStatus | null,
+  badged = false
+) {
+  const live = botFoldLiveStatus(badged ? { ...folded, permission: 0 } : folded)
   if (live === 'permission') {
     return status === 'permission' ? null : live
   }
@@ -94,7 +103,8 @@ export function BotRow({
   dragHandle = false,
   beginRename = false,
   onBeginRenameConsumed,
-  selection
+  selection,
+  asks
 }: BotRowProps): React.JSX.Element {
   const isMarker = Boolean(windowMarkerKey)
   const t = useTranslate()
@@ -103,6 +113,18 @@ export function BotRow({
   const { workspaceId, status, hostLabel, down, offline, description, line, limit, now } = details
   const isUnread = home.isUnread && !offline
   const upNextNew = useBotUpNextUnseen(isMarker ? null : bot)
+  const members = useMemo(
+    () => [{ id: botSidebarEntryKey(bot), kind: 'bot' as const, bot, home }],
+    [bot, home]
+  )
+  const liveAsks = asks ?? Number(status === 'permission' && line?.kind !== 'permissionNeeded')
+  const askCounts = useMemo(
+    () => new Map(liveAsks ? [[botRefKey(bot), liveAsks]] : []),
+    [bot, liveAsks]
+  )
+  // The folder's own count, so a folder always says what its rows add up to.
+  const { count } = useFolderAttention(members, askCounts)
+  const needsYou = offline ? 0 : count
   const age =
     !isMarker && !offline && line?.kind === 'activity' && line.at !== null ? (
       <BotActivityAge at={line.at} />
@@ -144,7 +166,9 @@ export function BotRow({
           ) : null
         }
         windowMarkerKey={windowMarkerKey}
-        windowMarkerStatus={isMarker && !offline ? botRowEndMark(windowMarkerCounts, status) : null}
+        windowMarkerStatus={
+          isMarker && !offline ? botRowEndMark(windowMarkerCounts, status, needsYou > 0) : null
+        }
         workspaceId={workspaceId}
         hostId={bot.hostId}
         status={offline ? null : status}
@@ -170,12 +194,14 @@ export function BotRow({
           }
         }}
         age={age}
+        needsYou={needsYou ? <BotNeedsYouBadge count={needsYou} /> : null}
         line={
           isMarker ? null : line || description || fold || upNextNew > 0 || hostPill || offline ? (
             <BotRowLineView
               line={line}
               fallback={description}
               unread={isUnread}
+              badgeCount={needsYou}
               now={now}
               down={down}
               leading={hostPill}
@@ -188,7 +214,8 @@ export function BotRow({
             ? null
             : botRowEndMark(
                 fold?.folded ? fold.counts : NO_LIVE_WORKSPACES,
-                offline ? null : status
+                offline ? null : status,
+                needsYou > 0
               )
         }
         fold={fold ? { open: !fold.folded, name: bot.name, onToggle: fold.onToggle } : null}

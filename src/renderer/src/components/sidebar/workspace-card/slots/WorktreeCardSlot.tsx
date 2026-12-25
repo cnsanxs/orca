@@ -85,6 +85,10 @@ function titleTimeTone(exceptions: readonly SlotException[]): 'unread' | 'workin
 
 type PillSignal = Extract<SlotSignal, { kind: 'needs' } | { kind: 'failed' }>
 
+/** The one "Needs you" badge, shared by workspace cards and the Bots sidebar. */
+export const NEEDS_YOU_PILL_CLASS_NAME =
+  'inline-flex h-4 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] bg-agent-question/15 px-1.5 text-3xs leading-none font-semibold text-agent-question-text'
+
 /** The loud statuses get a labelled pill, so a card that needs you is hard to miss. */
 export function WorktreeCardStatusPill({ signal }: { signal: PillSignal }): React.JSX.Element {
   const t = useTranslate()
@@ -93,10 +97,8 @@ export function WorktreeCardStatusPill({ signal }: { signal: PillSignal }): Reac
       data-worktree-card-slot={signal.kind}
       title={slotLabel(signal, t)}
       className={cn(
-        'inline-flex h-4 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-1.5 text-3xs leading-none font-semibold',
-        signal.kind === 'needs'
-          ? 'bg-agent-question/15 text-agent-question-text'
-          : 'bg-destructive/15 text-destructive'
+        NEEDS_YOU_PILL_CLASS_NAME,
+        signal.kind === 'failed' && 'bg-destructive/15 text-destructive'
       )}
     >
       {signal.kind === 'failed' ? (

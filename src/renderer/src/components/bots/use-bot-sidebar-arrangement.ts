@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useShallow } from '@/store/shallow'
 import { useAppStore } from '@/store'
-import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { useAppStoreFields, useAppStoreKey } from '@/store/use-app-store-keys'
 import type { AppState } from '@/store/types'
 import { createAgentStatusEpochSelector } from '@/lib/agent-status/evidence/agent-status-epoch-selector'
 import {
@@ -14,15 +14,14 @@ import {
   canHidePoppedOut,
   useWindowOwnershipSnapshot
 } from '@/lib/workspace/ownership/window-ownership-client'
-import { useUnownedBotHomeFeedActivityFlags } from './bot-feed-home-status'
 import {
   useBotStoreInstallations,
   useBotLineageChildren,
   useStampedBotWorktrees,
   workerStampsFor,
-  useBotWorkerWorkspaceStatuses
+  useLiveWorkspaceStatuses
 } from './use-bot-worker-statuses'
-import { useBotsStatusWorkers } from '@/lib/bot-own-work'
+import { useAllBotOthersWorkPaneKeys, useBotsStatusWorkers } from '@/lib/bot-own-work'
 import type { BotRef } from '@/lib/bot-hosts'
 import { useOrderHeldWhileEngaged } from '@/components/sidebar/worktree-list/listing/use-order-hold'
 import { getBotWorkerWorktrees } from '../../../../shared/bots/bot-homes'
@@ -39,6 +38,9 @@ import {
   botPreviewSignal,
   type BotPreviewSignal
 } from '../../../../shared/bots/bot-collapsed-preview'
+import { useUnownedBotHomeFeedActivityFlags } from './bot-feed-home-status'
+import { agentStatusWaits } from './bot-feed-home-status-projection'
+import { isAgentStatusFresh } from '../../../../shared/agent-status/contracts/agent-status-freshness'
 import { botGroupStatus } from '../../../../shared/bots/bot-group-status'
 import {
   arrangeBotSidebarEntries,
@@ -63,7 +65,30 @@ export type BotHomeWorkersEntry = {
   workers: readonly Worktree[]
   /** Those workers' statuses, which its attention reads. */
   workerStatuses: WorktreeStatus[]
+  /** How many of its chats, runs and workers wait on the reader. */
+  asks: number
 }
+
+/** Each workspace's panes waiting on someone, joined so an unchanged list compares equal; a
+ *  workspace with none is left out. */
+const createWaitingPanesSelector = () =>
+  createAgentStatusEpochSelector((state: WaitingPanesState, ids: readonly string[]) => {
+    const now = Date.now()
+    const waiting = new Map<string, string>()
+    for (const id of ids) {
+      const statuses = state.agentStatusByPaneKey
+      const panes = statuses.projection
+        .entries(id, statuses)
+        .filter((entry) => agentStatusWaits(entry) && isAgentStatusFresh(entry, now))
+        .map((entry) => entry.paneKey)
+      if (panes.length) {
+        waiting.set(id, panes.join('\n'))
+      }
+    }
+    return waiting
+  })
+const waitingPanesFields = ['agentStatusByPaneKey', 'agentStatusEpoch'] as const
+type WaitingPanesState = Pick<AppState, (typeof waitingPanesFields)[number]>
 
 /** Each home's own status and its workers' (their root workspaces), in `homes` order; a bot's
  *  workers' statuses are its viewer's own work alone, a group's all of them. */
@@ -103,25 +128,54 @@ export function useBotHomeWorkers(
     [statusWorkersByHome]
   )
   const own = useWorktreeActivityStatuses(homeIds)
+  const others = useAllBotOthersWorkPaneKeys()
   const ownershipSnapshot = useWindowOwnershipSnapshot()
   const feedFlags = useUnownedBotHomeFeedActivityFlags(homes, ownershipSnapshot)
-  const workerStatuses = useBotWorkerWorkspaceStatuses(workerIds)
-  return useMemo(
-    () =>
-      homes.map(({ home }, index) => {
-        const homeKey = folderWorkspaceKey(home.id)
-        const localStatus = own.get(homeKey) ?? 'inactive'
-        const flags = feedFlags.get(homeKey)
-        return {
-          own: flags ? rankWorktreeStatus(localStatus, flags) : localStatus,
-          workers: statusWorkersByHome[index]!,
-          workerStatuses: statusWorkersByHome[index]!.map(
-            (worker) => workerStatuses.get(worker.id) ?? 'inactive'
-          )
-        }
-      }),
-    [homes, statusWorkersByHome, own, feedFlags, workerStatuses]
+  const workerStatuses = useLiveWorkspaceStatuses(workerIds)
+  // Only a workspace whose status asks can hold a waiting pane.
+  const askIds = useMemo(
+    () => [
+      ...homeIds.filter((id) => own.get(id) === 'permission'),
+      ...workerIds.filter((id) => workerStatuses.get(id) === 'permission')
+    ],
+    [homeIds, own, workerIds, workerStatuses]
   )
+  const [selectWaitingPanes] = useState(createWaitingPanesSelector)
+  const waitingPanes = useAppStoreFields(
+    waitingPanesFields,
+    useShallow((state) => selectWaitingPanes(state, askIds))
+  )
+  return useMemo(() => {
+    // The reader's own waiting panes; null where no pane waits, so a title alone can still ask.
+    const asksOf = (id: string, moved: readonly string[] = []): number | null => {
+      const panes = new Set([...(waitingPanes.get(id)?.split('\n') ?? []), ...moved])
+      return panes.size ? [...panes].filter((pane) => !others.has(pane)).length : null
+    }
+    return homes.map(({ home }, index) => {
+      const homeKey = folderWorkspaceKey(home.id)
+      const localStatus = own.get(homeKey) ?? 'inactive'
+      const flags = feedFlags.get(homeKey)
+      const ownStatus = flags ? rankWorktreeStatus(localStatus, flags) : localStatus
+      const statuses = statusWorkersByHome[index]!.map(
+        (worker) => workerStatuses.get(worker.id) ?? 'inactive'
+      )
+      // Two hosts can list one workspace id, whose status is read once.
+      const asking = new Set(
+        statusWorkersByHome[index]!.flatMap(({ id }, at) =>
+          statuses[at] === 'permission' ? [id] : []
+        )
+      )
+      return {
+        own: ownStatus,
+        workers: statusWorkersByHome[index]!,
+        workerStatuses: statuses,
+        asks: [...asking].reduce(
+          (sum, id) => sum + (asksOf(id) ?? 1),
+          asksOf(homeKey, flags?.waiting) ?? Number(ownStatus === 'permission')
+        )
+      }
+    })
+  }, [homes, statusWorkersByHome, own, feedFlags, workerStatuses, waitingPanes, others])
 }
 
 type Entry = BotSidebarEntry<Bot, BotGroup, FolderWorkspace>

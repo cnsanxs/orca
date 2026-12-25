@@ -1,4 +1,5 @@
 import { FolderMinus } from 'lucide-react'
+import { botRefKey } from '@/lib/bot-hosts'
 import { BotSidebarFilterHint } from './BotSidebarFilterHint'
 import { useBotSidebarRename } from './use-bot-sidebar-rename'
 import { BotFolderRow, BotPinnedHeader } from './BotFolderRow'
@@ -266,7 +267,7 @@ export function SidebarBotsSectionContent({
               data-bot-sidebar-list=""
               data-bot-window-chat-list={windowScoped ? '' : undefined}
               className={cn(
-                'bot-sidebar-scrollbar relative flex min-h-0 flex-col overflow-y-auto overscroll-y-contain [overflow-anchor:none]',
+                '@container/bot-list bot-sidebar-scrollbar relative flex min-h-0 flex-col overflow-y-auto overscroll-y-contain [overflow-anchor:none]',
                 fillsWindow && 'flex-1',
                 (list.shown || hasRequests || unresolvedClaims.length > 0) && 'pb-1 px-1',
                 collapsed && 'hidden'
@@ -347,6 +348,7 @@ export function SidebarBotsSectionContent({
                         }
                         const props = {
                           bot: entry.bot,
+                          asks: list.permissions.get(botRefKey(entry.bot)) ?? 0,
                           home: entry.home,
                           rowRef,
                           isActive: isActiveHome(entry.bot, entry.home.id),

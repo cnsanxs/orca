@@ -54,7 +54,8 @@ export function BotRowText({
   secondLine = null,
   secondLineEnd = null,
   fold = null,
-  menu = null
+  menu = null,
+  badge = null
 }: {
   children: React.ReactNode
   /** The time, or what stands in for it. */
@@ -65,8 +66,11 @@ export function BotRowText({
   /** A button, or only the arrow (`onToggle` left out) where the whole row folds. */
   fold?: BotRowFold | { open: boolean } | null
   menu?: React.ReactNode
+  /** What waits on the owner, after the text and its controls, so hover never covers it. */
+  badge?: React.ReactNode
 }): React.JSX.Element {
   const markId = useId()
+  const badgeId = useId()
   const controls = fold !== null || menu !== null
   const underControls = controls && UNDER_CONTROLS
   const covered = cn(
@@ -79,68 +83,84 @@ export function BotRowText({
       : fold && 'row-end-active:mask-[linear-gradient(to_left,transparent_20px,#000_32px)]'
   )
   return (
-    <div className="relative flex min-w-0 flex-1 flex-col justify-center">
-      <div className={cn('flex flex-col', controls && covered)}>
-        <div className={cn('flex min-w-0 items-center gap-1.5', !controls && covered)}>
-          <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
-          {value || mark ? (
-            <span
-              className={cn(
-                CARD_TIME_SLOT_CLASS_NAME,
-                // A long summary leaves the name room.
-                'max-w-[60%] text-muted-foreground',
-                underControls
-              )}
-            >
-              {mark ? (
-                <span id={markId} role="img" aria-label={getWorktreeStatusLabel(mark)}>
-                  <BotRowMarkGlyph mark={mark} />
-                </span>
-              ) : typeof value === 'string' ? (
-                // The padding keeps descenders inside the clip.
-                <span className="min-w-0 truncate py-0.5">{value}</span>
-              ) : (
-                value
-              )}
-            </span>
-          ) : null}
-        </div>
-        {secondLineEnd ? (
-          <div className="flex items-center gap-1.5">
-            <div className="min-w-0 flex-1">{secondLine}</div>
-            <span className={cn('flex shrink-0', underControls)}>{secondLineEnd}</span>
+    <>
+      <div className="relative flex min-w-0 flex-1 flex-col justify-center">
+        <div className={cn('flex flex-col', controls && covered)}>
+          <div className={cn('flex min-w-0 items-center gap-1.5', !controls && covered)}>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
+            {value || mark ? (
+              <span
+                className={cn(
+                  CARD_TIME_SLOT_CLASS_NAME,
+                  // A long summary leaves the name room.
+                  'max-w-[60%] text-muted-foreground',
+                  underControls
+                )}
+              >
+                {mark ? (
+                  <span id={markId} role="img" aria-label={getWorktreeStatusLabel(mark)}>
+                    <BotRowMarkGlyph mark={mark} />
+                  </span>
+                ) : typeof value === 'string' ? (
+                  // The padding keeps descenders inside the clip.
+                  <span className="min-w-0 truncate py-0.5">{value}</span>
+                ) : (
+                  value
+                )}
+              </span>
+            ) : null}
           </div>
-        ) : (
-          secondLine
-        )}
+          {secondLineEnd ? (
+            <div className="flex items-center gap-1.5">
+              <div className="min-w-0 flex-1">{secondLine}</div>
+              <span className={cn('flex shrink-0', underControls)}>{secondLineEnd}</span>
+            </div>
+          ) : (
+            secondLine
+          )}
+        </div>
+        {controls ? (
+          <span className="absolute inset-y-0 right-0 flex items-center gap-1.5 can-hover:opacity-0 row-end-active:opacity-100">
+            {/* Touch opens the same menu with a long press on the row; a keyboard still reaches this one. */}
+            {menu ? (
+              <span className="flex not-can-hover:not-has-focus-visible:sr-only">{menu}</span>
+            ) : null}
+            {fold ? (
+              <BotRowChevron
+                fold={fold}
+                describedBy={
+                  [mark && markId, badge && badgeId].filter(Boolean).join(' ') || undefined
+                }
+                besideMenu={menu !== null}
+                besideBadge={badge !== null}
+              />
+            ) : null}
+          </span>
+        ) : null}
       </div>
-      {controls ? (
-        <span className="absolute inset-y-0 right-0 flex items-center gap-1.5 can-hover:opacity-0 row-end-active:opacity-100">
-          {/* Touch opens the same menu with a long press on the row; a keyboard still reaches this one. */}
-          {menu ? (
-            <span className="flex not-can-hover:not-has-focus-visible:sr-only">{menu}</span>
-          ) : null}
-          {fold ? (
-            <BotRowChevron
-              fold={fold}
-              describedBy={mark ? markId : undefined}
-              besideMenu={menu !== null}
-            />
-          ) : null}
+      {badge ? (
+        // Past the text's edge, so the filled badge sits as near its side as the picture does.
+        <span
+          id={badgeId}
+          className="-mr-1 ml-1.5 flex max-w-3/5 shrink-0 items-center self-center empty:hidden in-data-[worktree-sidebar-drag-preview]:hidden"
+        >
+          {badge}
         </span>
       ) : null}
-    </div>
+    </>
   )
 }
 
 export function BotRowChevron({
   fold,
   describedBy,
-  besideMenu = false
+  besideMenu = false,
+  besideBadge = false
 }: {
   fold: BotRowFold | { open: boolean }
   describedBy: string | undefined
   besideMenu?: boolean
+  besideBadge?: boolean
 }): React.JSX.Element {
   const t = useTranslate()
   const icon = (
@@ -162,7 +182,8 @@ export function BotRowChevron({
       className={cn(
         'relative flex h-5 cursor-pointer items-center rounded-sm text-muted-foreground outline-none before:absolute before:-inset-x-3 before:-inset-y-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
         // Stops at the gap, off the menu button. Touch hides that button, so it keeps the full reach.
-        besideMenu && 'can-hover:before:-left-1.5'
+        besideMenu && 'can-hover:before:-left-1.5',
+        besideBadge && 'before:-right-1.5'
       )}
       aria-label={
         fold.open
