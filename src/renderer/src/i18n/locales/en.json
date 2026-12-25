@@ -35446,7 +35446,6 @@
       "added": "{{name}} pinned",
       "removed": "{{name}} unpinned",
       "position": "{{name}}, {{at}} of {{count}}",
-      "also": "Also pinned:",
       "last": "Last pending decision"
     },
     "folders": {
