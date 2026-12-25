@@ -25,6 +25,7 @@ import {
   followSavedSession,
   followsSavedSession,
   releaseStagedDrafts,
+  setMovedDraftsApart,
   stageMovedDrafts,
   type MovedDrafts
 } from './remote-server-moved-drafts'
@@ -163,14 +164,17 @@ export class RemoteServerDesktopOverlayStore {
       entry = { draftsInitialized: false, byWindow: {} }
       this.entries.set(environmentId, entry)
     }
+    const hasNotReadMoved = this.isWindowWithoutMovedDrafts(environmentId, windowKey)
+    if (hasNotReadMoved) {
+      setMovedDraftsApart(entry, windowKey, patch.draftsRemove)
+    }
     const changed = applyOverlayPatchToEntry(
       entry,
       windowKey,
       patch,
       isWindowLive,
       preserveRemovedBrowserTab,
-      this.moveHooks.isMoveReloadPending?.() === true ||
-        this.windowsWithoutMovedDrafts.get(environmentId)?.has(windowKey) === true
+      this.moveHooks.isMoveReloadPending?.() === true || hasNotReadMoved
     )
     if (isOverlayEntryEmpty(entry)) {
       this.entries.delete(environmentId)
@@ -219,8 +223,8 @@ export class RemoteServerDesktopOverlayStore {
       draftsInitialized: false,
       byWindow: {}
     }
-    const takeBack = addCommittedMoveDrafts(entry, moved)
-    if (!takeBack) {
+    const added = addCommittedMoveDrafts(entry, moved)
+    if (!added) {
       return
     }
     this.file.markMutated(environmentId)
@@ -229,10 +233,17 @@ export class RemoteServerDesktopOverlayStore {
     try {
       this.file.flushOrThrow()
     } catch (error) {
-      takeBack()
+      added.takeBack()
       throw error
     }
-    this.windowsWithoutMovedDrafts.set(environmentId, new Set(this.moveHooks.getLiveWindowKeys?.()))
+    if (added.holdsEdits) {
+      const openWindows = new Set(this.moveHooks.getLiveWindowKeys?.())
+      this.windowsWithoutMovedDrafts.set(environmentId, openWindows)
+    }
+  }
+
+  isWindowWithoutMovedDrafts(environmentId: string, windowKey: string): boolean {
+    return this.windowsWithoutMovedDrafts.get(environmentId)?.has(windowKey) === true
   }
 
   noteWindowReadDrafts(environmentId: string, windowKey: string): void {
