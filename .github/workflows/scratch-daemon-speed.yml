@@ -1,0 +1,56 @@
+# SCRATCH, never merged: terminal daemon speed, Node versus Bun AOT, on synthetic output
+name: scratch daemon speed
+on:
+  push:
+    branches: [nwparker/scratch-daemon-speed]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-daemon-speed
+  cancel-in-progress: true
+env:
+  ORCA_BACKGROUND_LAUNCH: '1'
+  ORCA_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+jobs:
+  speed:
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        n: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/install-node-dependencies
+        with: { native-runtime: node }
+      - name: Build the helper, the terminal host and the parser benchmark
+        run: |
+          set -e; L=$HOME/.cache/bunaot-appimage; mkdir -p $L/{bin,h}; cp lab/lab2.mjs lab/lab.py $L/bin/
+          export ORCAD_BUN_EXECUTABLE=$PWD/node_modules/.bin/bun; $ORCAD_BUN_EXECUTABLE --version
+          node config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs --out-dir $L/aot
+          (cd native/orca-terminal-host && CARGO_TARGET_DIR=$HOME/t cargo build --release --locked); cp $HOME/t/release/orca-terminal-host $L/host
+          cp lab/seq.ts ./zz-seq.ts
+          $ORCAD_BUN_EXECUTABLE build --compile --aot --trim --format=esm --conditions=orca-source --outfile $L/seq-aot ./zz-seq.ts
+          $ORCAD_BUN_EXECUTABLE build --target=node --format=esm --outfile $L/seq-node.mjs ./zz-seq.ts
+          node lab/gen.mjs $L/gen
+      - name: Get the released app for its Node daemon
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -e; L=$HOME/.cache/bunaot-appimage; cd $RUNNER_TEMP
+          gh release download v1.4.322 -R stablyai/orca -p "orca-ide_1.4.322_$(dpkg --print-architecture).deb"
+          sudo apt-get update -qq; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./orca-ide_*.deb >/dev/null; dpkg -x orca-ide_*.deb $L/deb; ls $L/deb/opt/Orca | head -40
+      - name: Parser alone
+        run: |
+          cd $HOME/.cache/bunaot-appimage; nproc; grep -m1 'model name' /proc/cpuinfo || lscpu | head -12; uptime
+          for i in 1 2 3 4 5; do node seq-node.mjs >> p-node.jsonl; ./seq-aot >> p-aot.jsonl; done; python3 $GITHUB_WORKSPACE/lab/cmp.py p-node.jsonl p-aot.jsonl
+      - name: Whole daemon
+        run: |
+          cd $HOME/.cache/bunaot-appimage; H=ORCA_TERMINAL_HOST_BIN::$PWD/host
+          KINDS=plain,colour,redraw,unicode,long,erase,ink,clear,menu,tabs SIZES=8m CC=15 MODES=bulk,type,cc,mem ARMS="node=n:released,aot=b:$PWD/aot,node2=n:released" E_node="$H" E_aot="$H" E_node2="$H" timeout 5400 node bin/lab2.mjs 9 d.jsonl
+          python3 bin/lab.py d.jsonl node
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'speed-${{ matrix.os }}-${{ matrix.n }}', path: ~/.cache/bunaot-appimage/*.jsonl, include-hidden-files: true, retention-days: 7 }
