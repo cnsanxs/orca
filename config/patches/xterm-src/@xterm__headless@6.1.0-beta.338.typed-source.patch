@@ -1,5 +1,5 @@
 diff --git a/src/common/InputHandler.ts b/src/common/InputHandler.ts
-index 3065781..7770d09 100644
+index 3065781..e77be25 100644
 --- a/src/common/InputHandler.ts
 +++ b/src/common/InputHandler.ts
 @@ -96,6 +96,66 @@ let $temp = 0;
@@ -69,7 +69,7 @@ index 3065781..7770d09 100644
  export class InputHandler extends Disposable implements IInputHandler {
    private _parseBuffer: Uint32Array = new Uint32Array(4096);
    private _stringDecoder: StringToUtf32 = new StringToUtf32();
-@@ -514,6 +574,385 @@ export class InputHandler extends Disposable implements IInputHandler {
+@@ -514,6 +574,391 @@ export class InputHandler extends Disposable implements IInputHandler {
      }
    }
  
@@ -438,10 +438,16 @@ index 3065781..7770d09 100644
 +      } else if (p === 1) fg |= 0x8000000;
 +      else if (p === 2) bg |= 0x8000000;
 +      else if (p === 3) bg |= 0x4000000;
++      else if (p === 5) fg |= FgFlags.BLINK;
 +      else if (p === 7) fg |= 0x4000000;
++      else if (p === 8) fg |= FgFlags.INVISIBLE;
++      else if (p === 9) fg |= FgFlags.STRIKETHROUGH;
 +      else if (p === 22) { fg &= ~0x8000000; bg &= ~0x8000000; }
 +      else if (p === 23) bg &= ~0x4000000;
++      else if (p === 25) fg &= ~FgFlags.BLINK;
 +      else if (p === 27) fg &= ~0x4000000;
++      else if (p === 28) fg &= ~FgFlags.INVISIBLE;
++      else if (p === 29) fg &= ~FgFlags.STRIKETHROUGH;
 +      else if (p === 39) fg &= ~COLOR;
 +      else if (p === 49) bg &= ~COLOR;
 +      else return 0;
@@ -456,13 +462,49 @@ index 3065781..7770d09 100644
      let code: number;
      let chWidth: number;
 diff --git a/src/common/buffer/BufferLine.ts b/src/common/buffer/BufferLine.ts
-index 49cae3c..fc8b68e 100644
+index 49cae3c..8f926e8 100644
 --- a/src/common/buffer/BufferLine.ts
 +++ b/src/common/buffer/BufferLine.ts
-@@ -100,6 +100,16 @@ function getSplitPalette(): Uint32Array {
+@@ -100,6 +100,52 @@ function getSplitPalette(): Uint32Array {
  }
  
  
++function countUsedCells(data: Uint32Array, cols: number): number {
++  let i = cols * 3 - 3;
++  while (i >= 0 && ((data[i] ^ DEFAULT_EMPTY_CONTENT) | data[i + 1] | data[i + 2]) === 0) {
++    i -= 3;
++  }
++  return (i / 3 | 0) + 1;
++}
++
++function readCellCodes(data: Uint32Array, cols: number): number[] {
++  const codes = new Array<number>(cols);
++  for (let i = 0, at = 0; i < cols; i++, at += 3) {
++    codes[i] = data[at] & 0xFFFF;
++  }
++  return codes;
++}
++
++/** Bits set in any code of the last run sameStyleEnd() walked. */
++let $runBits = 0;
++
++/** End of the packable run that shares the colors of cell `from`. */
++function sameStyleEnd(data: Uint32Array, from: number, to: number): number {
++  const fg = data[from * 3 + 1];
++  const bg = data[from * 3 + 2];
++  let bits = 0;
++  let i = from;
++  for (let at = from * 3; i < to; i++, at += 3) {
++    const content = data[at];
++    if (data[at + 1] !== fg || data[at + 2] !== bg || (content & ~0xFFFF) !== DEFAULT_EMPTY_CONTENT) {
++      break;
++    }
++    bits |= content;
++  }
++  $runBits = bits;
++  return i;
++}
++
 +/** Repeats one cell without extras; a single loop because AOT builds have no JIT to inline setCell(). */
 +function fillPlainCells(data: Uint32Array, from: number, to: number, content: number, fg: number, bg: number): void {
 +  const end = to * 3;
@@ -476,7 +518,7 @@ index 49cae3c..fc8b68e 100644
  /**
   * Typed array based bufferline implementation.
   *
-@@ -116,7 +126,7 @@ function getSplitPalette(): Uint32Array {
+@@ -116,7 +162,7 @@ function getSplitPalette(): Uint32Array {
   * memory allocs / GC pressure can be greatly reduced by reusing the CellData object.
   */
  export class BufferLine implements IBufferLine {
@@ -485,7 +527,7 @@ index 49cae3c..fc8b68e 100644
    /** Single-width scrollback cells, one UTF-16 code unit each (zero for empty). */
    protected _compactChars: string | null = null;
    /** Per-cell palette index when a compacted line has >1 distinct (fg, bg) pair; null when uniform. */
-@@ -140,7 +150,7 @@ export class BufferLine implements IBufferLine {
+@@ -140,7 +186,7 @@ export class BufferLine implements IBufferLine {
    }
  
    /** line text cache */
@@ -494,7 +536,7 @@ index 49cae3c..fc8b68e 100644
    protected _cache: string = '';
    protected _cacheTrimmed = false;
  
-@@ -153,9 +163,7 @@ export class BufferLine implements IBufferLine {
+@@ -153,9 +199,7 @@ export class BufferLine implements IBufferLine {
      this._data = cols === 0 ? EMPTY_LINE_DATA : new Uint32Array(cols * Constants.CELL_INDICIES);
      if (cols > 0) {
        const cell = fillCellData ?? CellData.fromCharData([0, NULL_CELL_CHAR, NULL_CELL_WIDTH, NULL_CELL_CODE]);
@@ -505,28 +547,35 @@ index 49cae3c..fc8b68e 100644
      }
      this._isWrapped = isWrapped;
    }
-@@ -184,14 +192,15 @@ export class BufferLine implements IBufferLine {
+@@ -184,20 +228,9 @@ export class BufferLine implements IBufferLine {
        this._cacheValid = false;
        return;
      }
 +    const cells = this._data;
      const storedCols = Math.min(this.length, (this._data.length / Constants.CELL_INDICIES) | 0);
-     let lastUsed = storedCols - 1;
-     while (lastUsed >= 0) {
-       const idx = lastUsed * Constants.CELL_INDICIES;
-       if (
+-    let lastUsed = storedCols - 1;
+-    while (lastUsed >= 0) {
+-      const idx = lastUsed * Constants.CELL_INDICIES;
+-      if (
 -        this._data[idx + Cell.CONTENT] !== DEFAULT_EMPTY_CONTENT ||
 -        this._data[idx + Cell.FG] !== 0 ||
 -        this._data[idx + Cell.BG] !== 0
-+        cells[idx + Cell.CONTENT] !== DEFAULT_EMPTY_CONTENT ||
-+        cells[idx + Cell.FG] !== 0 ||
-+        cells[idx + Cell.BG] !== 0
-       ) {
-         break;
-       }
-@@ -212,8 +221,8 @@ export class BufferLine implements IBufferLine {
+-      ) {
+-        break;
+-      }
+-      lastUsed--;
+-    }
+-    const usedCols = lastUsed + 1;
++    const usedCols = countUsedCells(cells, storedCols);
+     if (usedCols === 0) {
+       this._data = EMPTY_LINE_DATA;
+       this._combined = EMPTY_COMBINED;
+@@ -210,10 +243,10 @@ export class BufferLine implements IBufferLine {
+       let split = 0; // Zero for uniform, positive for one transition, negative for more.
+       let lastFg = 0;
        let lastBg = 0;
-       for (let i = 0; i < usedCols; i++) {
+-      for (let i = 0; i < usedCols; i++) {
++      for (let i = 0; i < usedCols;) {
          const idx = i * Constants.CELL_INDICIES;
 -        const content = this._data[idx + Cell.CONTENT];
 -        const bg = this._data[idx + Cell.BG];
@@ -535,8 +584,13 @@ index 49cae3c..fc8b68e 100644
          if (
            (bg & BgFlags.HAS_EXTENDED) !== 0 ||
            (content & ~0xFFFF) !== DEFAULT_EMPTY_CONTENT
-@@ -224,7 +233,7 @@ export class BufferLine implements IBufferLine {
-         if ((content & 0xFF00) !== 0) {
+@@ -221,10 +254,11 @@ export class BufferLine implements IBufferLine {
+           canPack = false;
+           break;
+         }
+-        if ((content & 0xFF00) !== 0) {
++        const runEnd = sameStyleEnd(cells, i, usedCols);
++        if (($runBits & 0xFF00) !== 0) {
            needsU16 = true;
          }
 -        const fg = this._data[idx + Cell.FG];
@@ -544,29 +598,38 @@ index 49cae3c..fc8b68e 100644
          if (lastPalIdx < 0 || fg !== lastFg || bg !== lastBg) {
            let found = -1;
            for (let p = 0; p < paletteCount; p++) {
-@@ -256,7 +265,7 @@ export class BufferLine implements IBufferLine {
+@@ -248,16 +282,14 @@ export class BufferLine implements IBufferLine {
+           lastFg = fg;
+           lastBg = bg;
+         }
++        i = runEnd;
+       }
+       const charsBytes = needsU16 ? usedCols * 2 : usedCols;
+       const attrBytes = paletteCount > 1 ? usedCols + paletteCount * 8 : 0;
+       if (canPack && (charsBytes + attrBytes) * 2 <= this._data.byteLength) {
+-        const chars = new Array<number>(usedCols);
++        const chars = readCellCodes(cells, usedCols);
          const singleSplit = split > 0 && usedCols <= 256;
          if (paletteCount === 1 || singleSplit) {
-           for (let i = 0; i < usedCols; i++) {
+-          for (let i = 0; i < usedCols; i++) {
 -            chars[i] = this._data[i * Constants.CELL_INDICIES + Cell.CONTENT] & 0xFFFF;
-+            chars[i] = cells[i * Constants.CELL_INDICIES + Cell.CONTENT] & 0xFFFF;
-           }
+-          }
            this._compactAttrIdx = singleSplit ? getSplitIndices(usedCols, split) : null;
            this._compactPalette = singleSplit ? getSplitPalette() : null;
-@@ -270,9 +279,9 @@ export class BufferLine implements IBufferLine {
+           this._compactFg = singleSplit ? 0 : $compactPalette[0];
+@@ -270,9 +302,8 @@ export class BufferLine implements IBufferLine {
            let curBg = palette[1];
            for (let i = 0; i < usedCols; i++) {
              const idx = i * Constants.CELL_INDICIES;
 -            chars[i] = this._data[idx + Cell.CONTENT] & 0xFFFF;
 -            const fg = this._data[idx + Cell.FG];
 -            const bg = this._data[idx + Cell.BG];
-+            chars[i] = cells[idx + Cell.CONTENT] & 0xFFFF;
 +            const fg = cells[idx + Cell.FG];
 +            const bg = cells[idx + Cell.BG];
              if (fg !== curFg || bg !== curBg) {
                for (let p = 0; p < paletteCount; p++) {
                  const pi = p * 2;
-@@ -312,7 +321,7 @@ export class BufferLine implements IBufferLine {
+@@ -312,7 +343,7 @@ export class BufferLine implements IBufferLine {
    }
  
    /** Expand a compacted scrollback line back to `this.length` cells before mutating it. */
@@ -575,7 +638,7 @@ index 49cae3c..fc8b68e 100644
      const target = this.length * Constants.CELL_INDICIES;
      if (this._compactChars !== null) {
        const data = new Uint32Array(target);
-@@ -688,6 +697,31 @@ export class BufferLine implements IBufferLine {
+@@ -688,6 +719,31 @@ export class BufferLine implements IBufferLine {
      this._data[index * Constants.CELL_INDICIES + Cell.CONTENT] = content;
    }
  
@@ -607,7 +670,7 @@ index 49cae3c..fc8b68e 100644
    public insertCells(pos: number, n: number, fillCellData: ICellData): void {
      this._cacheValid = false;
      pos %= this.length;
-@@ -698,16 +732,14 @@ export class BufferLine implements IBufferLine {
+@@ -698,16 +754,14 @@ export class BufferLine implements IBufferLine {
      }
  
      if (n < this.length - pos) {
@@ -630,7 +693,7 @@ index 49cae3c..fc8b68e 100644
      }
  
      // handle fullwidth at line end: reset last cell if it is first cell of a wide char
-@@ -720,16 +752,14 @@ export class BufferLine implements IBufferLine {
+@@ -720,16 +774,14 @@ export class BufferLine implements IBufferLine {
      this._cacheValid = false;
      pos %= this.length;
      if (n < this.length - pos) {
@@ -653,7 +716,7 @@ index 49cae3c..fc8b68e 100644
      }
  
      // handle fullwidth at pos:
-@@ -771,9 +801,7 @@ export class BufferLine implements IBufferLine {
+@@ -771,9 +823,7 @@ export class BufferLine implements IBufferLine {
        this.setCellFromCodepoint(end, 0, 1, fillCellData);
      }
  
@@ -664,7 +727,7 @@ index 49cae3c..fc8b68e 100644
    }
  
    /**
-@@ -920,10 +948,7 @@ export class BufferLine implements IBufferLine {
+@@ -920,10 +970,7 @@ export class BufferLine implements IBufferLine {
        this._data = EMPTY_LINE_DATA;
        return;
      }
