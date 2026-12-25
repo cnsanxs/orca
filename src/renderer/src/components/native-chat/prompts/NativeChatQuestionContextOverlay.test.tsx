@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { getByRole, queryByRole } from '@testing-library/dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isMacPlatform } from '../pane/routing/native-chat-shortcut'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { NativeChatQuestionCard } from './NativeChatQuestionCard'
 import {
   questionContextMaxCopyHeight,
@@ -45,14 +46,16 @@ describe('NativeChatQuestionContextOverlay invariants', () => {
   function renderCard(props: Partial<NativeChatQuestionCardProps>): void {
     act(() => {
       root.render(
-        <NativeChatQuestionCard
-          prompt={{
-            questions: [{ question: 'Default question', multiSelect: false, options: [] }]
-          }}
-          onAnswer={vi.fn()}
-          shouldFocus
-          {...props}
-        />
+        <TooltipProvider>
+          <NativeChatQuestionCard
+            prompt={{
+              questions: [{ question: 'Default question', multiSelect: false, options: [] }]
+            }}
+            onAnswer={vi.fn()}
+            shouldFocus
+            {...props}
+          />
+        </TooltipProvider>
       )
     })
   }
