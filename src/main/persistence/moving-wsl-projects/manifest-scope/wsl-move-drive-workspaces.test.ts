@@ -385,6 +385,30 @@ describe('readWslMoveDriveWorkspaces', () => {
     expect(hasUnsettledWslMoveDriveTabs(tabs(id), 'Ubuntu', [], ['app'])).toBe(true)
   })
 
+  it('settles open tabs on a share next to a workspace on a Windows drive', async () => {
+    const open = tabs(HERE, ON_NAS)
+    const workspaces = await read(open, guest({ '/mnt/c/trees/App-wt': true }))
+
+    expect(workspaces.get('app')).toMatchObject({ unmovedPaths: ['\\\\nas\\share\\wt'] })
+    const settled = settledWslMoveDrivePaths(workspaces)
+    expect(hasUnsettledWslMoveDriveTabs(open, 'Ubuntu', [], ['app'], settled)).toBe(false)
+  })
+
+  it('offers the host folder of a project its tabs on an unreachable drive keep here', async () => {
+    const planned = planWslMove(
+      tmpdir(),
+      { repos: [APP], folderWorkspaces: [], projectGroups: [] },
+      'Ubuntu',
+      { repoIds: [], folderWorkspaceIds: [], highestGeneration: 0, repos: [] },
+      undefined,
+      {},
+      await read(tabs(HERE), guest({ '/mnt/c/trees/App-wt': false }, {}))
+    )
+    expect(planned).toMatchObject({
+      refused: [{ id: 'app', reason: 'outside-workspace-tabs', hostPath: '/home/me/app' }]
+    })
+  })
+
   it('reports tabs opened after the check in a folder it never settled', () => {
     const settled = new Map([['app', ['C:\\trees\\App-wt']]])
     expect(hasUnsettledWslMoveDriveTabs(tabs(HERE), 'Ubuntu', [], ['app'], settled)).toBe(false)
