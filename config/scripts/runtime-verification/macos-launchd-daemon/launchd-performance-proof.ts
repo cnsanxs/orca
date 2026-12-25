@@ -14,10 +14,10 @@ import {
   stop
 } from './launchd-proof-app'
 
-const PAIRS = 6
+const PAIRS = 12
 const REPEATS = 3
 const INTERRUPTS = 12
-const IDLE_MS = 30 * 60_000
+const IDLE_MS = 60_000
 const MB = 1_000_000
 const LINES: Record<string, (line: number) => string> = {
   plain: (n) => `${n} the quick brown fox jumps over the lazy dog\r\n`,
