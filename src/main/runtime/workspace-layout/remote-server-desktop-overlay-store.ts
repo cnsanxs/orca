@@ -21,6 +21,7 @@ import {
   type PersistedServerOverlay
 } from './remote-server-desktop-overlay-parse'
 import {
+  addCommittedMoveDrafts,
   followSavedSession,
   followsSavedSession,
   releaseStagedDrafts,
@@ -33,13 +34,18 @@ import { RemoteServerTabSelectionStore } from './remote-server-tab-selection-sto
 
 export const REMOTE_SERVER_DESKTOP_OVERLAY_FILE_NAME = 'remote-server-desktop-overlay.json'
 
-type MoveHooks = Pick<PureClientPartitionsHooks, 'readMovedDrafts' | 'isMoveReloadPending'>
+type MoveHooks = Pick<
+  PureClientPartitionsHooks,
+  'readMovedDrafts' | 'isMoveReloadPending' | 'getLiveWindowKeys'
+>
 
 export class RemoteServerDesktopOverlayStore {
   private moveHooks: MoveHooks = {}
   private readonly file: PerServerJsonFile<PersistedServerOverlay>
   private readonly entries: Map<string, PersistedServerOverlay>
   private readonly tabSelection: RemoteServerTabSelectionStore
+  /** Windows open since before a move's edits arrived: until they read them, they cannot drop them. */
+  private readonly windowsWithoutMovedDrafts = new Map<string, Set<string>>()
   /** Keyed on both parts, since each file can finish loading after a read. */
   private readonly mergedCache = new Map<
     string,
@@ -67,6 +73,7 @@ export class RemoteServerDesktopOverlayStore {
   initialize(profileDirectory: string, hooks: MoveHooks = {}): void {
     this.moveHooks = hooks
     this.mergedCache.clear()
+    this.windowsWithoutMovedDrafts.clear()
     this.file.initialize(profileDirectory)
     this.tabSelection.initialize(profileDirectory)
   }
@@ -162,7 +169,8 @@ export class RemoteServerDesktopOverlayStore {
       patch,
       isWindowLive,
       preserveRemovedBrowserTab,
-      this.moveHooks.isMoveReloadPending?.() === true
+      this.moveHooks.isMoveReloadPending?.() === true ||
+        this.windowsWithoutMovedDrafts.get(environmentId)?.has(windowKey) === true
     )
     if (isOverlayEntryEmpty(entry)) {
       this.entries.delete(environmentId)
@@ -200,6 +208,35 @@ export class RemoteServerDesktopOverlayStore {
       takeBack()
       throw error
     }
+  }
+
+  /** After `ready()`, for a move that already committed. On disk when this returns; throws otherwise. */
+  addCommittedMoveDrafts(
+    environmentId: string,
+    moved: Pick<MovedDrafts, 'migrationId' | 'drafts'>
+  ): void {
+    const entry: PersistedServerOverlay = this.entries.get(environmentId) ?? {
+      draftsInitialized: false,
+      byWindow: {}
+    }
+    const takeBack = addCommittedMoveDrafts(entry, moved)
+    if (!takeBack) {
+      return
+    }
+    this.file.markMutated(environmentId)
+    this.mergedCache.delete(environmentId)
+    this.entries.set(environmentId, entry)
+    try {
+      this.file.flushOrThrow()
+    } catch (error) {
+      takeBack()
+      throw error
+    }
+    this.windowsWithoutMovedDrafts.set(environmentId, new Set(this.moveHooks.getLiveWindowKeys?.()))
+  }
+
+  noteWindowReadDrafts(environmentId: string, windowKey: string): void {
+    this.windowsWithoutMovedDrafts.get(environmentId)?.delete(windowKey)
   }
 
   getMerged(environmentId: string): PureClientDesktopOverlay | null {
@@ -257,6 +294,7 @@ export class RemoteServerDesktopOverlayStore {
 
   remove(environmentId: string): void {
     this.mergedCache.delete(environmentId)
+    this.windowsWithoutMovedDrafts.delete(environmentId)
     this.file.remove(environmentId)
     this.tabSelection.remove(environmentId)
   }
